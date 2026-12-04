@@ -382,3 +382,25 @@ body.no-scroll{overflow:hidden}
   .topbar-in{gap:8px;padding:8px 10px}
   .topbar .title{font-size:.95rem}
 }
+
+/* =====================================================================
+   الإعلانات (بطاقة المشترك، النافذة المنبثقة، وإدارة المشرف)
+   ===================================================================== */
+.ann-banner{border:1px solid var(--brand-100);background:linear-gradient(180deg,var(--brand-50) 0%,#fff 42%)}
+.ann-banner-in{display:flex;gap:14px;align-items:flex-start}
+.ann-banner-thumb{flex:none;width:110px;height:110px;padding:0;border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;background:#fff;cursor:pointer}
+.ann-banner-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.ann-banner-title{margin:0;font-size:1.1rem;line-height:1.35}
+.ann-excerpt{margin:0;color:var(--muted);font-size:.95rem;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ann-text{white-space:pre-line;line-height:1.7;color:var(--ink)}
+.ann-modal-img-wrap{border-radius:var(--radius-sm);overflow:hidden;border:1px solid var(--line);background:#f8faf9;text-align:center}
+.ann-modal-img{display:block;max-width:100%;max-height:380px;width:auto;height:auto;margin:0 auto;object-fit:contain}
+.ann-admin-row{display:flex;gap:14px;align-items:flex-start}
+.ann-thumb-btn{flex:none;width:96px;height:96px;padding:0;border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;background:#f8faf9;cursor:pointer}
+.ann-thumb{width:100%;height:100%;object-fit:cover;display:block}
+.ann-upload-preview{width:120px;height:90px;border:1px dashed var(--line-2);border-radius:var(--radius-sm);background:#f8faf9;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none;text-align:center;padding:4px}
+.ann-upload-preview img{width:100%;height:100%;object-fit:cover;display:block;border-radius:6px}
+@media (max-width:560px){
+  .ann-banner-in,.ann-admin-row{flex-direction:column}
+  .ann-banner-thumb,.ann-thumb-btn{width:100%;height:180px}
+}

@@ -363,3 +363,80 @@ test('16) QR يحمل رابط الموقع + المعرف: التوجيه وا�
   const svg = await (await admin.req('GET', `/api/admin/qr/${id}.svg`)).text();
   assert.ok(svg.includes('<svg'));
 });
+
+test('17) الإعلانات: إنشاء وتعديل وصورة وجدولة وعرض للمشترك دون إزعاج', async () => {
+  // إنشاء إعلان بصيغة رابط غير صالحة يُرفض
+  const badUrl = await admin.post('/api/admin/announcements', { title: 'إعلان', link_url: 'javascript:alert(1)' });
+  assert.equal(badUrl.status, 400);
+
+  // إنشاء إعلان نشط
+  const created = await admin.post('/api/admin/announcements', {
+    title: 'حفل تكريم الفائزين',
+    body: 'ندعوكم لحضور الحفل بعد صلاة الفجر مباشرة.',
+    link_url: 'https://example.com/event',
+    link_label: 'التسجيل في الحفل',
+    is_active: true,
+  });
+  assert.equal(created.status, 201);
+  const annId = created.data.id;
+  assert.equal(created.data.status, 'active');
+
+  // رفع صورة PNG للإعلان
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const up = await fetch(base + `/api/admin/announcements/${annId}/image`, {
+    method: 'PUT',
+    headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'image/png', Cookie: admin.cookie },
+    body: png,
+  });
+  assert.equal(up.status, 200);
+
+  // إنشاء إعلان مجدول للمستقبل (لا يظهر للمشترك الآن)
+  const future = await admin.post('/api/admin/announcements', {
+    title: 'حدث قادم',
+    start_date: '2099-01-01',
+    is_active: true,
+  });
+  assert.equal(future.status, 201);
+  assert.equal(future.data.status, 'upcoming');
+
+  // دخول مشترك: يرى الإعلان النشط فقط مع seen = false
+  const p = new Client();
+  const login = await p.post('/api/auth/login', { account_id: ids[0], password: 'secret123' });
+  assert.equal(login.status, 200);
+
+  const list1 = await p.get('/api/me/announcements');
+  assert.equal(list1.status, 200);
+  assert.equal(list1.data.rows.length, 1);
+  assert.equal(list1.data.rows[0].id, annId);
+  assert.equal(list1.data.rows[0].has_image, true);
+  assert.equal(list1.data.rows[0].seen, false);
+
+  // المشترك يستطيع تحميل صورة الإعلان، والزائر غير المسجل يُمنع
+  const imgOk = await p.req('GET', `/api/announcements/${annId}/image`);
+  assert.equal(imgOk.status, 200);
+  const imgAnon = await new Client().req('GET', `/api/announcements/${annId}/image`);
+  assert.equal(imgAnon.status, 401);
+
+  // تسجيل مشاهدة الإعلان (إغلاق النافذة) ← لا تعود للظهور مجددًا
+  const seenRes = await p.post(`/api/me/announcements/${annId}/seen`);
+  assert.equal(seenRes.status, 200);
+  const list2 = await p.get('/api/me/announcements');
+  assert.equal(list2.data.rows[0].seen, true);
+
+  // عدّاد المشاهدات في لوحة المشرف يظهر 1
+  const admList = await admin.get('/api/admin/announcements');
+  const row = admList.data.rows.find((r) => r.id === annId);
+  assert.equal(row.views_count, 1);
+
+  // إعادة إظهار النافذة للمشتركين ترفع popup_version وتجعل seen = false مجددًا
+  const rep = await admin.json('PATCH', `/api/admin/announcements/${annId}`, { republish_popup: true });
+  assert.equal(rep.status, 200);
+  const list3 = await p.get('/api/me/announcements');
+  assert.equal(list3.data.rows[0].seen, false);
+
+  // حذف الإعلان
+  const del = await admin.json('DELETE', `/api/admin/announcements/${annId}`);
+  assert.equal(del.status, 200);
+  const list4 = await p.get('/api/me/announcements');
+  assert.equal(list4.data.rows.length, 0);
+});

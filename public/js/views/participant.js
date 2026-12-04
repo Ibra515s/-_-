@@ -1,5 +1,6 @@
 import { h, icon, spinner, empty, errorBox, MONTHS_AR } from '../dom.js';
 import * as api from '../api.js';
+import { openAnnouncementModal, announcementImageUrl } from './announcementModal.js';
 
 function qrOverlay(src, pid) {
   const el = h('div', { class: 'qr-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'رمز QR' },
@@ -87,9 +88,68 @@ function historyCard(hist) {
     tabs, body);
 }
 
+function seenKey(a) {
+  return `fajr_ann_seen_${a.id}_v${a.popup_version || 1}`;
+}
+
+function isLocallySeen(a) {
+  try { return localStorage.getItem(seenKey(a)) === '1'; } catch { return false; }
+}
+
+function markSeen(a) {
+  try { localStorage.setItem(seenKey(a), '1'); } catch { /* */ }
+  api.post(`/me/announcements/${a.id}/seen`).catch(() => {});
+}
+
+function announcementBanner(a) {
+  const imgUrl = announcementImageUrl(a);
+  return h('section', { class: 'card ann-banner', 'aria-label': `إعلان: ${a.title}` },
+    h('div', { class: 'ann-banner-in' },
+      imgUrl ? h('button', {
+        class: 'ann-banner-thumb',
+        'aria-label': `عرض تفاصيل ${a.title}`,
+        onclick: () => openAnnouncementModal(a),
+      }, h('img', { src: imgUrl, alt: a.title })) : null,
+      h('div', { class: 'grow stack-sm', style: { minWidth: 0 } },
+        h('div', { class: 'row', style: { gap: '8px' } },
+          h('span', { class: 'badge badge-ok' }, icon('megaphone'), ' إعلان'),
+          h('h3', { class: 'ann-banner-title' }, a.title)),
+        a.body ? h('p', { class: 'ann-excerpt' }, a.body) : null,
+        h('div', { class: 'row' },
+          a.link_url ? h('a', {
+            class: 'btn btn-primary btn-sm',
+            href: a.link_url,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          }, icon('link'), a.link_label || 'عرض التفاصيل') : null,
+          h('button', { class: 'btn btn-sm', onclick: () => openAnnouncementModal(a) }, icon('eye'), 'عرض الإعلان')))));
+}
+
 export default async function view() {
   const el = h('div', { class: 'stack' }, spinner());
-  const [profile, lb, hist] = await Promise.all([api.get('/me/profile'), api.get('/me/leaderboard'), api.get('/me/history')]);
-  el.replaceChildren(...[profileCard(profile), leaderboardCard(lb), historyCard(hist)].filter(Boolean));
-  return { el };
+  const [profile, lb, hist, anns] = await Promise.all([
+    api.get('/me/profile'),
+    api.get('/me/leaderboard'),
+    api.get('/me/history'),
+    api.get('/me/announcements').catch(() => ({ rows: [] })),
+  ]);
+  const list = anns?.rows || [];
+  el.replaceChildren(...[
+    ...list.map(announcementBanner),
+    profileCard(profile),
+    leaderboardCard(lb),
+    historyCard(hist),
+  ].filter(Boolean));
+
+  // عرض النافذة المنبثقة مرة واحدة فقط لأحدث إعلان لم يشاهده المشترك بعد
+  let activeModal = null;
+  const unseen = list.find((a) => !a.seen && !isLocallySeen(a));
+  if (unseen) {
+    activeModal = openAnnouncementModal(unseen, { onDismiss: () => markSeen(unseen) });
+  }
+
+  return {
+    el,
+    onLeave: () => { activeModal?.close(); activeModal = null; },
+  };
 }

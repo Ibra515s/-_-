@@ -530,6 +530,7 @@ router.put('/admin/settings', async (req, res) => {
 const sniffImage = (buf) => {
   if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length > 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
   return null;
 };
 
@@ -537,7 +538,7 @@ const sniffImage = (buf) => {
 router.put('/admin/logo', express.raw({ type: ['image/png', 'image/jpeg'], limit: '1mb' }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'invalid_image', 'ارفع صورة PNG أو JPG بحجم أقل من 1 ميغابايت.');
   const type = sniffImage(req.body);
-  if (!type) throw new HttpError(400, 'invalid_image', 'الملف ليس صورة PNG أو JPG صحيحة.');
+  if (!type || !['image/png', 'image/jpeg'].includes(type)) throw new HttpError(400, 'invalid_image', 'الملف ليس صورة PNG أو JPG صحيحة.');
   await setSetting('logo_b64', req.body.toString('base64'));
   await setSetting('logo_type', type);
   await setSetting('logo_version', Date.now());
@@ -550,6 +551,194 @@ router.delete('/admin/logo', async (req, res) => {
   await setSetting('logo_b64', '');
   await setSetting('logo_version', Date.now());
   await logAction(A.actorOf(req), 'logo_removed', 'settings');
+  res.json({ ok: true });
+});
+
+// =====================================================================
+// الإعلانات (تظهر للمشتركين عند الدخول)
+// =====================================================================
+const cleanMultiline = (s, max = 1500) =>
+  String(s ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, max);
+
+function validateLinkUrl(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  if (s.length > 500) throw new HttpError(400, 'invalid_url', 'الرابط طويل جدًا.');
+  let u;
+  try { u = new URL(s); } catch { throw new HttpError(400, 'invalid_url', 'صيغة الرابط غير صحيحة. يجب أن يبدأ بـ https:// أو http://'); }
+  if (!['http:', 'https:'].includes(u.protocol)) {
+    throw new HttpError(400, 'invalid_url', 'يُسمح فقط بروابط http:// أو https://');
+  }
+  return u.toString();
+}
+
+function announcementStatus(a, day) {
+  if (!a.is_active) return 'inactive';
+  if (a.start_date && day < a.start_date) return 'upcoming';
+  if (a.end_date && day > a.end_date) return 'ended';
+  return 'active';
+}
+
+function announcementRow(a, day, viewsCount = 0) {
+  return {
+    id: a._id,
+    title: a.title,
+    body: a.body || '',
+    link_url: a.link_url || null,
+    link_label: a.link_label || null,
+    has_image: !!a.image_type,
+    image_version: a.image_version || 0,
+    start_date: a.start_date || null,
+    end_date: a.end_date || null,
+    is_active: !!a.is_active,
+    status: announcementStatus(a, day),
+    popup_version: a.popup_version || 1,
+    views_count: viewsCount,
+    created_at: a.created_at,
+    updated_at: a.updated_at,
+  };
+}
+
+async function announcementOr404(id) {
+  const nid = num(id);
+  const a = Number.isInteger(nid) ? await C.announcements.findOne({ _id: nid }) : null;
+  if (!a) throw new HttpError(404, 'not_found', 'الإعلان غير موجود.');
+  return a;
+}
+
+router.get('/admin/announcements', async (req, res) => {
+  const day = today();
+  const rows = await C.announcements.find({}, { projection: { image_b64: 0 } }).sort({ _id: -1 }).toArray();
+  const ids = rows.map((r) => r._id);
+  const views = ids.length
+    ? await C.announcement_views.aggregate([
+      { $match: { announcement_id: { $in: ids } } },
+      { $group: { _id: { aid: '$announcement_id', pid: '$participant_id' } } },
+      { $group: { _id: '$_id.aid', c: { $sum: 1 } } },
+    ]).toArray()
+    : [];
+  const vm = new Map(views.map((v) => [v._id, v.c]));
+  res.json({ today: day, rows: rows.map((a) => announcementRow(a, day, vm.get(a._id) || 0)) });
+});
+
+router.post('/admin/announcements', async (req, res) => {
+  const b = req.body || {};
+  const title = U.cleanText(b.title, 120);
+  if (title.length < 2) throw new HttpError(400, 'invalid_title', 'اكتب عنوانًا واضحًا للإعلان.');
+  const body = cleanMultiline(b.body, 1500);
+  const linkUrl = validateLinkUrl(b.link_url);
+  const linkLabel = linkUrl ? (U.cleanText(b.link_label, 50) || null) : null;
+  const startDate = b.start_date ? String(b.start_date).trim() : null;
+  const endDate = b.end_date ? String(b.end_date).trim() : null;
+  if (startDate && !U.isValidDate(startDate)) throw new HttpError(400, 'invalid_date', 'تاريخ بداية الإعلان غير صحيح.');
+  if (endDate && !U.isValidDate(endDate)) throw new HttpError(400, 'invalid_date', 'تاريخ نهاية الإعلان غير صحيح.');
+  if (startDate && endDate && endDate < startDate) throw new HttpError(400, 'invalid_date', 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية أو مساويًا له.');
+
+  const id = await nextId('announcements');
+  const now = U.nowIso();
+  const doc = {
+    _id: id,
+    title,
+    body,
+    link_url: linkUrl,
+    link_label: linkLabel,
+    image_type: '',
+    image_b64: '',
+    image_version: 0,
+    start_date: startDate,
+    end_date: endDate,
+    is_active: b.is_active !== false,
+    popup_version: 1,
+    created_at: now,
+    updated_at: now,
+    created_by: req.auth.user.id,
+  };
+  await C.announcements.insertOne(doc);
+  await logAction(A.actorOf(req), 'announcement_created', `announcement:${id}`, { title });
+  res.status(201).json(announcementRow(doc, today(), 0));
+});
+
+router.patch('/admin/announcements/:id', async (req, res) => {
+  const a = await announcementOr404(req.params.id);
+  const b = req.body || {};
+  const upd = {};
+  if (b.title !== undefined) {
+    const title = U.cleanText(b.title, 120);
+    if (title.length < 2) throw new HttpError(400, 'invalid_title', 'اكتب عنوانًا واضحًا للإعلان.');
+    upd.title = title;
+  }
+  if (b.body !== undefined) upd.body = cleanMultiline(b.body, 1500);
+  if (b.link_url !== undefined) {
+    upd.link_url = validateLinkUrl(b.link_url);
+    if (!upd.link_url) upd.link_label = null;
+  }
+  if (b.link_label !== undefined) {
+    const hasLink = upd.link_url !== undefined ? !!upd.link_url : !!a.link_url;
+    upd.link_label = hasLink ? (U.cleanText(b.link_label, 50) || null) : null;
+  }
+  if (b.start_date !== undefined) {
+    const s = b.start_date ? String(b.start_date).trim() : null;
+    if (s && !U.isValidDate(s)) throw new HttpError(400, 'invalid_date', 'تاريخ بداية الإعلان غير صحيح.');
+    upd.start_date = s;
+  }
+  if (b.end_date !== undefined) {
+    const e = b.end_date ? String(b.end_date).trim() : null;
+    if (e && !U.isValidDate(e)) throw new HttpError(400, 'invalid_date', 'تاريخ نهاية الإعلان غير صحيح.');
+    upd.end_date = e;
+  }
+  const finalStart = upd.start_date !== undefined ? upd.start_date : a.start_date;
+  const finalEnd = upd.end_date !== undefined ? upd.end_date : a.end_date;
+  if (finalStart && finalEnd && finalEnd < finalStart) {
+    throw new HttpError(400, 'invalid_date', 'تاريخ النهاية يجب أن يكون بعد تاريخ البداية أو مساويًا له.');
+  }
+  if (b.is_active !== undefined) upd.is_active = !!b.is_active;
+  if (b.republish_popup) upd.popup_version = (a.popup_version || 1) + 1;
+  upd.updated_at = U.nowIso();
+
+  await C.announcements.updateOne({ _id: a._id }, { $set: upd });
+  const fresh = await C.announcements.findOne({ _id: a._id }, { projection: { image_b64: 0 } });
+  await logAction(A.actorOf(req), 'announcement_updated', `announcement:${a._id}`, { title: fresh.title, republish: !!b.republish_popup });
+  res.json(announcementRow(fresh, today()));
+});
+
+router.put('/admin/announcements/:id/image', express.raw({ type: ['image/png', 'image/jpeg', 'image/webp'], limit: '2mb' }), async (req, res) => {
+  const a = await announcementOr404(req.params.id);
+  if (!Buffer.isBuffer(req.body) || !req.body.length) {
+    throw new HttpError(400, 'invalid_image', 'ارفع صورة PNG أو JPG أو WebP بحجم أقل من 2 ميغابايت.');
+  }
+  const type = sniffImage(req.body);
+  if (!type) throw new HttpError(400, 'invalid_image', 'الملف ليس صورة PNG أو JPG أو WebP صحيحة.');
+  const version = Date.now();
+  await C.announcements.updateOne(
+    { _id: a._id },
+    { $set: { image_b64: req.body.toString('base64'), image_type: type, image_version: version, updated_at: U.nowIso() } }
+  );
+  await logAction(A.actorOf(req), 'announcement_image_changed', `announcement:${a._id}`, { title: a.title });
+  res.json({ ok: true, image_version: version });
+});
+
+router.delete('/admin/announcements/:id/image', async (req, res) => {
+  const a = await announcementOr404(req.params.id);
+  await C.announcements.updateOne(
+    { _id: a._id },
+    { $set: { image_b64: '', image_type: '', image_version: Date.now(), updated_at: U.nowIso() } }
+  );
+  await logAction(A.actorOf(req), 'announcement_image_changed', `announcement:${a._id}`, { title: a.title, removed: true });
+  res.json({ ok: true });
+});
+
+router.delete('/admin/announcements/:id', async (req, res) => {
+  const a = await announcementOr404(req.params.id);
+  await Promise.all([
+    C.announcements.deleteOne({ _id: a._id }),
+    C.announcement_views.deleteMany({ announcement_id: a._id }),
+  ]);
+  await logAction(A.actorOf(req), 'announcement_deleted', `announcement:${a._id}`, { title: a.title });
   res.json({ ok: true });
 });
 

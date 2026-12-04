@@ -32,7 +32,7 @@ async function connect(uri = MONGODB_URI, dbName = MONGODB_DB) {
   const db = client.db(dbName);
   C.db = db;
   for (const n of ['settings', 'counters', 'staff', 'batches', 'participants', 'retired_ids', 'attendance', 'leaderboards',
-    'points_transactions', 'leaderboard_results', 'sessions', 'activity_logs']) C[n] = db.collection(n);
+    'points_transactions', 'leaderboard_results', 'sessions', 'activity_logs', 'announcements', 'announcement_views']) C[n] = db.collection(n);
 
   await Promise.all([
     C.staff.createIndex({ username: 1 }, { unique: true }),
@@ -54,6 +54,9 @@ async function connect(uri = MONGODB_URI, dbName = MONGODB_DB) {
     C.sessions.createIndex({ user_type: 1, user_id: 1 }),
     C.activity_logs.createIndex({ created_at: -1 }),
     C.activity_logs.createIndex({ action: 1 }),
+    C.announcements.createIndex({ is_active: 1, start_date: 1, end_date: 1 }),
+    C.announcement_views.createIndex({ participant_id: 1, announcement_id: 1, popup_version: 1 }, { unique: true }),
+    C.announcement_views.createIndex({ announcement_id: 1 }),
   ]);
 
   await C.settings.bulkWrite(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => ({

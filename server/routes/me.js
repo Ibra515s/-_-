@@ -1,7 +1,7 @@
 const express = require('express');
 const QRCode = require('qrcode');
-const { C, getSetting, today } = require('../db');
-const { addDays, weekdayAr, fmtDMY, publicBase, cardUrl } = require('../util');
+const { C, getSetting, today, isDup } = require('../db');
+const { addDays, weekdayAr, fmtDMY, publicBase, cardUrl, nowIso, HttpError } = require('../util');
 const A = require('../auth');
 const LB = require('../services/leaderboard');
 
@@ -53,6 +53,64 @@ router.get('/me/leaderboard', async (req, res) => {
   // إن كانت اللوحة مخفية لا تُرسل قائمة الآخرين إطلاقًا
   const entries = lb.is_visible ? await LB.publicEntries(lb, p.id, 100) : [];
   res.json({ leaderboard: leaderboardInfo(lb), visible: !!lb.is_visible, me: { points: st.points, rank: st.rank }, entries });
+});
+
+router.get('/me/announcements', async (req, res) => {
+  const p = req.auth.user;
+  const day = today();
+  const rows = await C.announcements.find({
+    is_active: true,
+    $and: [
+      { $or: [{ start_date: null }, { start_date: { $lte: day } }] },
+      { $or: [{ end_date: null }, { end_date: { $gte: day } }] },
+    ],
+  }, { projection: { image_b64: 0 } }).sort({ _id: -1 }).toArray();
+
+  if (!rows.length) return res.json({ rows: [] });
+  const views = await C.announcement_views.find(
+    { participant_id: p.id, announcement_id: { $in: rows.map((r) => r._id) } },
+    { projection: { announcement_id: 1, popup_version: 1 } }
+  ).toArray();
+  const seenSet = new Set(views.map((v) => `${v.announcement_id}:${v.popup_version}`));
+
+  res.json({
+    rows: rows.map((a) => {
+      const pv = a.popup_version || 1;
+      return {
+        id: a._id,
+        title: a.title,
+        body: a.body || '',
+        link_url: a.link_url || null,
+        link_label: a.link_label || null,
+        has_image: !!a.image_type,
+        image_version: a.image_version || 0,
+        start_date: a.start_date || null,
+        end_date: a.end_date || null,
+        popup_version: pv,
+        seen: seenSet.has(`${a._id}:${pv}`),
+        created_at: a.created_at,
+      };
+    }),
+  });
+});
+
+router.post('/me/announcements/:id/seen', async (req, res) => {
+  const nid = Number(req.params.id);
+  if (!Number.isInteger(nid)) throw new HttpError(404, 'not_found', 'الإعلان غير موجود.');
+  const a = await C.announcements.findOne({ _id: nid }, { projection: { popup_version: 1 } });
+  if (!a) throw new HttpError(404, 'not_found', 'الإعلان غير موجود.');
+  const pv = a.popup_version || 1;
+  try {
+    await C.announcement_views.insertOne({
+      participant_id: req.auth.user.id,
+      announcement_id: a._id,
+      popup_version: pv,
+      seen_at: nowIso(),
+    });
+  } catch (e) {
+    if (!isDup(e)) throw e;
+  }
+  res.json({ ok: true });
 });
 
 module.exports = { router, qrSvg };

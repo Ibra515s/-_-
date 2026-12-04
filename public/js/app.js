@@ -56,6 +56,7 @@ const ADMIN_NAV = [
   ['#/admin/participants', 'المشاركون', 'users'],
   ['#/admin/attendance', 'سجل الحضور', 'cal'],
   ['#/admin/leaderboards', 'لوحة الصدارة', 'trophy'],
+  ['#/admin/announcements', 'الإعلانات', 'megaphone'],
   ['#/admin/assistants', 'المساعدون', 'key'],
   ['#/admin/settings', 'الإعدادات', 'gear'],
   ['#/admin/logs', 'سجل العمليات', 'list'],
@@ -152,7 +153,7 @@ async function render() {
     else if (path === '/me') { mod = await import('./views/participant.js'); wrapped = shellParticipant; const r = await mod.default(ctx); holder.append(r.el); leave = r.onLeave; }
     else if (path === '/scan') { mod = await import('./views/scan.js'); wrapped = (c) => shellScan(c, me); const r = await mod.default(ctx); holder.append(r.el); leave = r.onLeave; }
     else if (path.startsWith('/admin')) {
-      const name = { '/admin': 'dashboard', '/admin/participants': 'participants', '/admin/attendance': 'attendance', '/admin/leaderboards': 'leaderboards', '/admin/assistants': 'assistants', '/admin/settings': 'settings', '/admin/logs': 'logs' }[path];
+      const name = { '/admin': 'dashboard', '/admin/participants': 'participants', '/admin/attendance': 'attendance', '/admin/leaderboards': 'leaderboards', '/admin/announcements': 'announcements', '/admin/assistants': 'assistants', '/admin/settings': 'settings', '/admin/logs': 'logs' }[path];
       if (!name) return replace('#/admin');
       mod = await import(`./views/admin/${name}.js`);
       wrapped = (c) => shellAdmin(c, path);

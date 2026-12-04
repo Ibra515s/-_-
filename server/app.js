@@ -67,6 +67,16 @@ function createApp() {
     res.set({ 'Content-Type': s.logo_type, 'Cache-Control': 'public, max-age=86400' }).send(buf);
   });
 
+  // صورة الإعلان (للمستخدمين المسجلين: مشارك أو مشرف)
+  app.get('/api/announcements/:id/image', async (req, res) => {
+    if (!req.auth?.type) return res.status(401).end();
+    const nid = Number(req.params.id);
+    if (!Number.isInteger(nid)) return res.status(404).end();
+    const a = await C.announcements.findOne({ _id: nid }, { projection: { image_type: 1, image_b64: 1 } });
+    if (!a?.image_type || !a?.image_b64) return res.status(404).end();
+    res.set({ 'Content-Type': a.image_type, 'Cache-Control': 'private, max-age=86400' }).send(Buffer.from(a.image_b64, 'base64'));
+  });
+
   // manifest ديناميكي يتبع اسم التطبيق
   app.get('/manifest.webmanifest', (req, res) => {
     const s = getSettings();
