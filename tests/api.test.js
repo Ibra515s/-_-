@@ -440,3 +440,83 @@ test('17) الإعلانات: إنشاء وتعديل وصورة وجدولة و
   const list4 = await p.get('/api/me/announcements');
   assert.equal(list4.data.rows.length, 0);
 });
+
+test('18) مزامنة نقاط اللوحات بأثر رجعي، تعدد اللوحات النشطة، الأرشيف، وإيقاف اللوحة دون حذف', async () => {
+  const { addDays } = require('../server/util');
+  const yesterday = addDays(today, -1);
+  const weekAgo = addDays(today, -7);
+
+  // حضور مسجّل بالأمس للمشارك الأول قبل إنشاء لوحة الـ 40 يوم ولوحة الأسبوع الأول
+  const pid0 = await pidOf(ids[0]);
+  const addPrev = await admin.post('/api/admin/attendance/set', { participant_id: pid0, date: yesterday, present: true, reason: 'حضور أمس' });
+  assert.equal(addPrev.status, 200);
+
+  // إنشاء لوحة «الأربعين يوم» تغطي الأمس واليوم ← يجب أن تحتسب نقاط الحاضرين فورًا بأثر رجعي!
+  const lb40 = await admin.post('/api/admin/leaderboards', {
+    name: 'لوحة الـ 40 يوم', start_date: weekAgo, end_date: addDays(today, 30), attendance_points: 5, is_visible: true,
+  });
+  assert.equal(lb40.status, 200);
+  assert.ok(lb40.data.synced_count >= 63, 'احتساب جميع سجلات الحضور السابقة تلقائيًا');
+
+  // التأكد أن المشارك الأول حصل على 10 نقاط (أمس + اليوم) في لوحة الـ 40 يوم
+  const st40 = await admin.get(`/api/admin/leaderboards/${lb40.data.id}/standings`);
+  const row0 = st40.data.rows.find((r) => r.public_id === ids[0]);
+  assert.equal(row0.points, 10);
+
+  // تعديل يدوي للنقاط ثم تغيير نقاط الحضور للوحة ← يُحدّث نقاط الحضور مع الإبقاء على التعديل اليدوي
+  assert.equal((await admin.post(`/api/admin/leaderboards/${lb40.data.id}/adjust`, { participant_id: pid0, points: 3, reason: 'مكافأة' })).status, 200);
+  assert.equal((await admin.json('PATCH', `/api/admin/leaderboards/${lb40.data.id}`, { attendance_points: 10 })).status, 200);
+  const st40After = await admin.get(`/api/admin/leaderboards/${lb40.data.id}/standings`);
+  assert.equal(st40After.data.rows.find((r) => r.public_id === ids[0]).points, 23, '20 من الحضور + 3 مكافأة يدوية');
+
+  // زر المزامنة اليدوية آمن عند التكرار (لا يكرر النقاط)
+  const syncAgain = await admin.post(`/api/admin/leaderboards/${lb40.data.id}/sync`);
+  assert.equal(syncAgain.status, 200);
+  assert.equal(syncAgain.data.awarded, 0);
+
+  // إنشاء لوحة منتهية (الأسبوع الأول: من أسبوع حتى أمس) ← تُحتسب نقاط أمس وتُثبّت في الأرشيف
+  const lbWeek1 = await admin.post('/api/admin/leaderboards', {
+    name: 'الأسبوع الأول', start_date: weekAgo, end_date: yesterday, attendance_points: 5, is_visible: true,
+  });
+  assert.equal(lbWeek1.status, 200);
+  assert.equal(lbWeek1.data.synced_count, 1);
+
+  // المشترك الأول يرى لوحتين نشطتين (منافسة رمضان + الـ 40 يوم) + الأرشيف (الأسبوع الأول)
+  const p0 = new Client();
+  assert.equal((await p0.post('/api/auth/login', { account_id: ids[0], password: 'secret123' })).status, 200);
+  const prof = await p0.get('/api/me/profile');
+  assert.ok(prof.data.leaderboards.active.length >= 2, 'يرى أكثر من لوحة نشطة');
+  assert.ok(prof.data.leaderboards.active.some((b) => b.id === lb40.data.id));
+  assert.ok(prof.data.leaderboards.archived.some((b) => b.id === lbWeek1.data.id), 'يرى الأسبوع الأول في الأرشيف');
+
+  // التبديل إلى لوحة الـ 40 يوم وإلى لوحة الأسبوع الأول المؤرشفة
+  const view40 = await p0.get(`/api/me/leaderboard?id=${lb40.data.id}`);
+  assert.equal(view40.status, 200);
+  assert.equal(view40.data.leaderboard.name, 'لوحة الـ 40 يوم');
+  assert.equal(view40.data.me.points, 23);
+  assert.equal(view40.data.me.today_points, 13, '10 من حضور اليوم + 3 مكافأة اليوم');
+  assert.ok(view40.data.entries.length > 0);
+
+  const viewW1 = await p0.get(`/api/me/leaderboard?id=${lbWeek1.data.id}`);
+  assert.equal(viewW1.status, 200);
+  assert.equal(viewW1.data.leaderboard.status, 'ended');
+  assert.equal(viewW1.data.leaderboard.finalized, true);
+  assert.equal(viewW1.data.me.points, 5);
+  assert.ok(viewW1.data.entries.length > 0);
+
+  // مشترك جديد يُفعّل حسابه بعد انتهاء الأسبوع الأول ← لا يرى الأسبوع الأول في أرشيفه لأنه لم يشارك فيه
+  const { c: newbie } = await activate(ids[450], 'أحمد خالد سعيد العمري', 'newpass123');
+  const newbieLb = await newbie.get('/api/me/leaderboard');
+  assert.ok(newbieLb.data.active.some((b) => b.id === lb40.data.id));
+  assert.ok(!newbieLb.data.archived.some((b) => b.id === lbWeek1.data.id), 'المشترك الجديد لا يرى لوحة منتهية لم يشارك فيها');
+
+  // إلغاء تفعيل لوحة الأسبوع الأول لا يحذف نتائجها ولا نقاطها، فقط يخفيها عن المشاركين، وعند إعادة التفعيل تعود كما هي
+  assert.equal((await admin.json('PATCH', `/api/admin/leaderboards/${lbWeek1.data.id}`, { is_enabled: false })).status, 200);
+  const afterDisable = await p0.get('/api/me/leaderboard');
+  assert.ok(!afterDisable.data.archived.some((b) => b.id === lbWeek1.data.id));
+  const adminStillHasResults = await admin.get(`/api/admin/leaderboards/${lbWeek1.data.id}/standings`);
+  assert.equal(adminStillHasResults.data.rows.find((r) => r.public_id === ids[0]).points, 5, 'النتائج محفوظة ولم تُحذف');
+  assert.equal((await admin.json('PATCH', `/api/admin/leaderboards/${lbWeek1.data.id}`, { is_enabled: true })).status, 200);
+  const afterReEnable = await p0.get('/api/me/leaderboard');
+  assert.ok(afterReEnable.data.archived.some((b) => b.id === lbWeek1.data.id));
+});

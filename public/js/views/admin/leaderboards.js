@@ -14,12 +14,29 @@ export default async function view({ navigate }) {
   }
 
   async function toggle(lb, key, value, input) {
-    try { await api.patch(`/admin/leaderboards/${lb.id}`, { [key]: value }); toast('تم الحفظ.', 'ok'); load(); }
-    catch (e) { input.checked = !value; toast(e.message, 'err'); }
+    try {
+      const r = await api.patch(`/admin/leaderboards/${lb.id}`, { [key]: value });
+      if (r?.synced_count > 0) toast(`تم الحفظ ومزامنة ${r.synced_count} سجل حضور.`, 'ok');
+      else toast('تم الحفظ.', 'ok');
+      load();
+    } catch (e) { input.checked = !value; toast(e.message, 'err'); }
+  }
+
+  async function syncBoard(lb, btn) {
+    btn.disabled = true;
+    try {
+      const r = await api.post(`/admin/leaderboards/${lb.id}/sync`);
+      if (r.awarded > 0) toast(`تمت مزامنة ${r.awarded} سجل حضور (+${r.total_points} نقطة).`, 'ok');
+      else toast('جميع نقاط الحضور لهذه اللوحة محدّثة بالكامل بالفعل.', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+    finally { btn.disabled = false; }
   }
 
   function card(lb) {
     const [stLabel, stCls] = LB_STATUS[lb.status];
+    const syncBtn = !lb.finalized && lb.is_enabled
+      ? h('button', { class: 'btn', onclick: (e) => syncBoard(lb, e.currentTarget) }, icon('refresh'), 'مزامنة نقاط الحضور')
+      : null;
     return h('section', { class: 'card' },
       h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
         h('div', null, h('h2', { style: { marginBottom: '4px' } }, lb.name),
@@ -33,10 +50,11 @@ export default async function view({ navigate }) {
       h('div', { class: 'row', style: { gap: '24px' } },
         switchEl('ظاهرة للمشاركين', lb.is_visible, (v, i) => toggle(lb, 'is_visible', v, i)),
         switchEl('مفعّلة', lb.is_enabled, (v, i) => toggle(lb, 'is_enabled', v, i))),
-      h('p', { class: 'hint', style: { margin: '8px 0 0' } }, 'إخفاء اللوحة لا يحذفها ولا يوقف تسجيل الحضور؛ يبقى المشارك يرى نقاطه وترتيبه فقط.'),
+      h('p', { class: 'hint', style: { margin: '8px 0 0' } }, 'إخفاء اللوحة يُبقي للمشارك نقاطه وترتيبه فقط. وإيقاف «مفعّلة» لا يحذف أي نتائج أو نقاط محفوظة، بينما تبقى اللوحات المنتهية المفعّلة في أرشيف المشاركين.'),
       h('div', { class: 'spacer' }),
       h('div', { class: 'row' },
         h('button', { class: 'btn', onclick: () => standingsModal(lb) }, icon('trophy'), 'الترتيب والنتائج'),
+        syncBtn,
         h('button', { class: 'btn', onclick: () => formModal(lb) }, icon('edit'), 'تعديل')));
   }
 
@@ -62,9 +80,13 @@ export default async function view({ navigate }) {
           err.replaceChildren();
           const body = { name: name.value, start_date: start.value, end_date: end.value, attendance_points: pts.value };
           try {
-            if (lb) await api.patch(`/admin/leaderboards/${lb.id}`, body);
-            else await api.post('/admin/leaderboards', { ...body, is_visible: vis.checked });
-            m.close(); toast('تم الحفظ.', 'ok'); load();
+            const r = lb
+              ? await api.patch(`/admin/leaderboards/${lb.id}`, body)
+              : await api.post('/admin/leaderboards', { ...body, is_visible: vis.checked });
+            m.close();
+            if (r?.synced_count > 0) toast(`تم الحفظ واحتساب نقاط ${r.synced_count} سجل حضور ضمن المدة.`, 'ok');
+            else toast('تم الحفظ.', 'ok');
+            load();
           } catch (e) { err.append(errorBox(e.message)); }
         } }, 'حفظ'),
         h('button', { class: 'btn', onclick: () => m.close() }, 'إلغاء'),

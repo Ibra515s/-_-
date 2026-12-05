@@ -357,6 +357,7 @@ async function lbOr404(id) {
 
 router.get('/admin/leaderboards', async (req, res) => {
   await LB.finalizeDue();
+  await LB.syncEnabledLeaderboards();
   const rows = await C.leaderboards.find().sort({ start_date: -1, _id: -1 }).toArray();
   res.json({ rows: rows.map(lbRow) });
 });
@@ -364,10 +365,14 @@ router.get('/admin/leaderboards', async (req, res) => {
 router.post('/admin/leaderboards', async (req, res) => {
   const v = readLbBody(req.body || {});
   const id = await nextId('leaderboards');
-  await C.leaderboards.insertOne({ _id: id, name: v.name, start_date: v.start, end_date: v.end, attendance_points: v.points,
-    is_visible: !!req.body?.is_visible, is_enabled: req.body?.is_enabled !== false, finalized_at: null, created_at: U.nowIso() });
-  await logAction(A.actorOf(req), 'leaderboard_created', `leaderboard:${id}`, v);
-  res.json({ ok: true, id });
+  const doc = {
+    _id: id, name: v.name, start_date: v.start, end_date: v.end, attendance_points: v.points,
+    is_visible: !!req.body?.is_visible, is_enabled: req.body?.is_enabled !== false, finalized_at: null, created_at: U.nowIso(),
+  };
+  await C.leaderboards.insertOne(doc);
+  const syncRes = await LB.syncLeaderboardPoints(doc, { staffId: req.auth.user.id });
+  await logAction(A.actorOf(req), 'leaderboard_created', `leaderboard:${id}`, { ...v, synced_count: syncRes.awarded });
+  res.json({ ok: true, id, synced_count: syncRes.awarded });
 });
 
 router.patch('/admin/leaderboards/:id', async (req, res) => {
@@ -379,17 +384,39 @@ router.patch('/admin/leaderboards/:id', async (req, res) => {
   }
   const is_visible = b.is_visible !== undefined ? !!b.is_visible : lb.is_visible;
   const is_enabled = b.is_enabled !== undefined ? !!b.is_enabled : lb.is_enabled;
+  const rulesChanged = v.start !== lb.start_date || v.end !== lb.end_date || v.points !== lb.attendance_points;
+  const reEnabled = !lb.is_enabled && is_enabled;
+
   await C.leaderboards.updateOne({ _id: lb.id }, { $set: { name: v.name, start_date: v.start, end_date: v.end, attendance_points: v.points, is_visible, is_enabled } });
+  let syncedCount = 0;
+  if (!lb.finalized_at && (rulesChanged || reEnabled)) {
+    const fresh = { _id: lb.id, start_date: v.start, end_date: v.end, attendance_points: v.points, is_enabled, finalized_at: null };
+    const syncRes = await LB.syncLeaderboardPoints(fresh, { staffId: req.auth.user.id, rebuild: rulesChanged });
+    syncedCount = syncRes.awarded;
+  }
   await logAction(A.actorOf(req), 'leaderboard_updated', `leaderboard:${lb.id}`, {
     before: { name: lb.name, start: lb.start_date, end: lb.end_date, points: lb.attendance_points, visible: lb.is_visible, enabled: lb.is_enabled },
     after: { name: v.name, start: v.start, end: v.end, points: v.points, visible: is_visible, enabled: is_enabled },
+    synced_count: syncedCount,
   });
-  res.json({ ok: true });
+  res.json({ ok: true, synced_count: syncedCount });
+});
+
+router.post('/admin/leaderboards/:id/sync', async (req, res) => {
+  await LB.finalizeDue();
+  const lb = await lbOr404(req.params.id);
+  if (lb.finalized_at) throw new HttpError(409, 'finalized', 'اللوحة منتهية وتم تثبيت نتائجها.');
+  const r = await LB.syncLeaderboardPoints(lb, { staffId: req.auth.user.id });
+  if (r.awarded > 0) {
+    await logAction(A.actorOf(req), 'leaderboard_synced', `leaderboard:${lb.id}`, { name: lb.name, awarded: r.awarded, total_points: r.total_points });
+  }
+  res.json({ ok: true, awarded: r.awarded, total_points: r.total_points });
 });
 
 router.get('/admin/leaderboards/:id/standings', async (req, res) => {
   await LB.finalizeDue();
   const lb = await lbOr404(req.params.id);
+  if (!lb.finalized_at && lb.is_enabled) await LB.syncLeaderboardPoints(lb);
   const limit = int(req.query.limit, 100, 1, 1000);
   const rows = await LB.standings(lb.finalized_at ? lb : { ...lb });
   const ids = await C.participants.find({ _id: { $in: rows.slice(0, limit).map((r) => r.participant_id) } }, { projection: { public_id: 1 } }).toArray();

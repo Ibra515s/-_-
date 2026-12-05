@@ -1,4 +1,4 @@
-import { h, icon, spinner, empty, errorBox, MONTHS_AR } from '../dom.js';
+import { h, icon, spinner, empty, errorBox, MONTHS_AR, fmtDate } from '../dom.js';
 import * as api from '../api.js';
 import { openAnnouncementModal, announcementImageUrl } from './announcementModal.js';
 
@@ -31,26 +31,172 @@ function profileCard(p) {
         p.leaderboard ? h('div', { class: 'hint' }, `حسب: ${p.leaderboard.name}`) : h('div', { class: 'hint' }, 'لا توجد لوحة صدارة مفعّلة حاليًا.'))));
 }
 
-function leaderboardCard(lbData) {
-  if (!lbData.leaderboard || !lbData.visible) return null;
-  let shown = 10;
-  const list = h('div', { class: 'lb-list' });
-  const more = h('button', { class: 'btn btn-block', onclick: () => { shown += 20; draw(); } }, 'عرض المزيد');
-  function draw() {
-    list.replaceChildren(...lbData.entries.slice(0, shown).map((e) =>
-      h('div', { class: `lb-row ${e.me ? 'me' : ''} ${e.rank === 1 ? 'top1' : ''}` },
-        h('span', { class: `rank ${e.rank <= 3 ? 'r' + e.rank : ''}` }, e.rank),
-        h('span', null, e.name, e.me ? h('span', { class: 'badge badge-ok', style: { marginInlineStart: '8px' } }, 'أنت') : null),
-        h('span', { class: 'pts' }, `${e.points} نقطة`))));
-    more.classList.toggle('hidden', shown >= lbData.entries.length);
+function leaderboardCard(initialData) {
+  const active = initialData.active || [];
+  const archived = initialData.archived || [];
+  const hasAny = active.length > 0 || archived.length > 0 || !!initialData.leaderboard;
+  if (!hasAny) return null;
+
+  const cache = new Map();
+  if (initialData.leaderboard) cache.set(initialData.leaderboard.id, initialData);
+
+  let mode = active.length > 0 ? 'active' : archived.length > 0 ? 'archived' : 'fallback';
+  let selectedId = mode === 'active'
+    ? active[0].id
+    : mode === 'archived'
+      ? archived[0].id
+      : initialData.leaderboard?.id;
+  let loadSeq = 0;
+
+  const modeTabs = h('div', { class: 'lb-seg', role: 'tablist', 'aria-label': 'تصنيف لوحات الصدارة' });
+  const boardPicker = h('div', { class: 'lb-select-wrap hidden' });
+  const content = h('div', { class: 'lb-body' });
+  const section = h('section', { class: 'card lb-card', 'aria-label': 'لوحات الصدارة' },
+    h('div', { class: 'lb-head' },
+      h('h2', { class: 'lb-title' }, h('span', { class: 'lb-title-ic' }, icon('trophy')), 'لوحات الصدارة'),
+      modeTabs),
+    boardPicker,
+    content);
+
+  function renderModeTabs() {
+    modeTabs.replaceChildren();
+    if (!archived.length || !active.length) {
+      modeTabs.classList.toggle('hidden', !archived.length);
+      if (archived.length && !active.length) {
+        modeTabs.classList.add('lb-seg-static');
+        modeTabs.append(h('span', { class: 'badge badge-gold' }, icon('archive'), `الأرشيف (${archived.length})`));
+      }
+      return;
+    }
+    modeTabs.classList.remove('hidden', 'lb-seg-static');
+    modeTabs.append(
+      h('button', {
+        type: 'button',
+        class: `lb-seg-btn${mode === 'active' ? ' is-active' : ''}`,
+        role: 'tab',
+        'aria-selected': mode === 'active' ? 'true' : 'false',
+        onclick: () => {
+          if (mode === 'active') return;
+          mode = 'active';
+          selectedId = active[0].id;
+          refresh();
+        },
+      }, 'الحالية', h('span', { class: 'lb-seg-count num' }, active.length)),
+      h('button', {
+        type: 'button',
+        class: `lb-seg-btn is-archive${mode === 'archived' ? ' is-active' : ''}`,
+        role: 'tab',
+        'aria-selected': mode === 'archived' ? 'true' : 'false',
+        onclick: () => {
+          if (mode === 'archived') return;
+          mode = 'archived';
+          selectedId = archived[0].id;
+          refresh();
+        },
+      }, icon('archive'), 'الأرشيف', h('span', { class: 'lb-seg-count num' }, archived.length)));
   }
-  draw();
-  const mineInList = lbData.entries.some((e) => e.me);
-  return h('section', { class: 'card', 'aria-label': 'لوحة الصدارة' },
-    h('h2', null, icon('trophy'), ' ', lbData.leaderboard.name),
-    lbData.entries.length ? list : empty('لا توجد نقاط مسجلة بعد.'),
-    !mineInList && lbData.me?.rank ? h('p', { class: 'muted small' }, `ترتيبك الحالي: ${lbData.me.rank} (${lbData.me.points} نقطة)`) : null,
-    h('div', { class: 'spacer' }), more);
+
+  function renderBoardPicker() {
+    const list = mode === 'active' ? active : mode === 'archived' ? archived : [];
+    const showSelect = list.length > 1;
+    boardPicker.classList.toggle('hidden', !showSelect);
+    boardPicker.classList.toggle('is-archive', mode === 'archived');
+    if (!showSelect) { boardPicker.replaceChildren(); return; }
+
+    const selId = 'lb-select-' + Math.random().toString(36).slice(2, 7);
+    const select = h('select', {
+      id: selId,
+      class: 'input lb-select',
+      'aria-label': mode === 'archived' ? 'اختر لوحة من الأرشيف' : 'اختر لوحة الصدارة',
+      onchange: (e) => {
+        const nextId = Number(e.target.value);
+        if (!Number.isInteger(nextId) || nextId === selectedId) return;
+        selectedId = nextId;
+        refresh();
+      },
+    }, list.map((b) => h('option', { value: String(b.id), selected: b.id === selectedId }, b.name)));
+    select.value = String(selectedId);
+
+    boardPicker.replaceChildren(
+      h('label', { class: 'lb-select-label', for: selId }, mode === 'archived' ? 'اللوحة المؤرشفة:' : 'اللوحة:'),
+      select);
+  }
+
+  function drawBoardData(d) {
+    const lb = d.leaderboard;
+    if (!lb) { content.replaceChildren(empty('لا توجد لوحة صدارة متاحة.')); return; }
+    const isEnded = lb.status === 'ended';
+    const myRank = d.me?.rank ? `#${d.me.rank}` : '—';
+    const myPts = d.me?.points ?? 0;
+
+    const hero = h('div', { class: `lb-hero${isEnded ? ' is-ended' : ''}` },
+      h('div', { class: 'lb-hero-main' },
+        h('div', { class: 'lb-hero-top' },
+          h('h3', { class: 'lb-hero-name' }, lb.name),
+          h('span', { class: `badge ${isEnded ? 'badge-gold' : 'badge-ok'}` },
+            h('i', { class: 'dot' }), isEnded ? 'نتائج نهائية' : 'نشطة الآن')),
+        h('div', { class: 'lb-hero-dates num' },
+          icon('cal'),
+          `${fmtDate(lb.start_date)} ← ${fmtDate(lb.end_date)}`,
+          h('span', { class: 'lb-sep' }, '·'),
+          `${lb.points_per_attendance} نقاط لكل حضور`)),
+      h('div', { class: 'lb-hero-stats' },
+        h('div', { class: 'lb-hero-stat' },
+          h('b', { class: 'num' }, myRank),
+          h('span', null, isEnded ? 'مركزك النهائي' : 'ترتيبك')),
+        h('div', { class: 'lb-hero-stat is-pts' },
+          h('b', { class: 'num' }, myPts),
+          h('span', null, !isEnded && d.me?.today_points ? `نقطة (${d.me.today_points > 0 ? '+' : ''}${d.me.today_points} اليوم)` : 'نقطة'))));
+
+    if (!d.visible) {
+      content.replaceChildren(
+        hero,
+        h('div', { class: 'lb-hidden-note' }, 'تم إخفاء قائمة الترتيب من المشرف؛ تظهر لك نقاطك وترتيبك فقط.'));
+      return;
+    }
+
+    let shown = 10;
+    const listEl = h('div', { class: 'lb-list' });
+    const more = h('button', { type: 'button', class: 'btn btn-block lb-more-btn', onclick: () => { shown += 20; drawRows(); } }, 'عرض المزيد');
+    function drawRows() {
+      listEl.replaceChildren(...d.entries.slice(0, shown).map((e) =>
+        h('div', { class: `lb-row${e.me ? ' me' : ''}${e.rank <= 3 ? ' top' + e.rank : ''}` },
+          h('span', { class: `rank ${e.rank <= 3 ? 'r' + e.rank : ''}` }, e.rank),
+          h('span', { class: 'lb-name' }, e.name, e.me ? h('span', { class: 'badge badge-ok lb-me-tag' }, 'أنت') : null),
+          h('span', { class: 'pts' }, `${e.points} نقطة`))));
+      more.classList.toggle('hidden', shown >= d.entries.length);
+    }
+    drawRows();
+    const mineInList = d.entries.some((e) => e.me);
+    content.replaceChildren(...[
+      hero,
+      d.entries.length ? listEl : empty('لا توجد نقاط مسجلة بعد.'),
+      !mineInList && d.me?.rank ? h('p', { class: 'muted small center', style: { margin: '4px 0 0' } }, `ترتيبك في هذه اللوحة: #${d.me.rank} (${d.me.points} نقطة)`) : null,
+      more,
+    ].filter(Boolean));
+  }
+
+  async function refresh() {
+    renderModeTabs();
+    renderBoardPicker();
+    if (!selectedId) { content.replaceChildren(empty('لا توجد لوحة صدارة متاحة.')); return; }
+    if (cache.has(selectedId)) {
+      drawBoardData(cache.get(selectedId));
+      return;
+    }
+    const seq = ++loadSeq;
+    content.replaceChildren(spinner());
+    try {
+      const data = await api.get(`/me/leaderboard?id=${selectedId}`);
+      cache.set(selectedId, data);
+      if (seq === loadSeq) drawBoardData(data);
+    } catch (e) {
+      if (seq === loadSeq) content.replaceChildren(errorBox(e.message));
+    }
+  }
+
+  refresh();
+  return section;
 }
 
 function historyCard(hist) {
@@ -69,7 +215,7 @@ function historyCard(hist) {
 
   function draw() {
     tabs.replaceChildren(...keys.slice().reverse().map((k) =>
-      h('button', { class: 'tab', role: 'tab', 'aria-selected': k === current, onclick: () => { current = k; draw(); } }, label(k))));
+      h('button', { class: 'tab', role: 'tab', 'aria-selected': k === current ? 'true' : 'false', onclick: () => { current = k; draw(); } }, label(k))));
     const days = byMonth.get(current);
     const rows = days.map((d) => h('tr', { class: d.date === hist.today ? 'today' : '' },
       h('td', { 'data-label': 'اليوم' }, d.weekday),

@@ -1,5 +1,6 @@
 const { createApp, seedAdmin } = require('../server/app');
 const { connect } = require('../server/db');
+const LB = require('../server/services/leaderboard');
 
 let ready = false;
 let readyPromise = null;
@@ -9,6 +10,8 @@ function ensureReady() {
     readyPromise = (async () => {
       await connect();
       await seedAdmin();
+      await LB.finalizeDue();
+      await LB.syncEnabledLeaderboards();
       ready = true;
     })();
   }

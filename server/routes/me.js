@@ -12,16 +12,23 @@ const qrSvg = (text) => QRCode.toString(text, { type: 'svg', errorCorrectionLeve
 
 function leaderboardInfo(lb) {
   if (!lb) return null;
-  return { id: lb.id, name: lb.name, status: LB.lbStatus(lb), visible: !!lb.is_visible, start_date: lb.start_date, end_date: lb.end_date, points_per_attendance: lb.attendance_points };
+  return {
+    id: lb.id, name: lb.name, status: LB.lbStatus(lb), visible: !!lb.is_visible, finalized: !!lb.finalized_at,
+    start_date: lb.start_date, end_date: lb.end_date, points_per_attendance: lb.attendance_points,
+  };
 }
 
 router.get('/me/profile', async (req, res) => {
   const p = req.auth.user;
+  const { active, archived } = await LB.participantLeaderboards(p.id);
   const lb = await LB.currentLeaderboard();
   const st = await LB.participantStanding(lb, p.id);
+  const curSummary = lb ? active.find((b) => b.id === lb.id) : null;
+  const todayPts = curSummary?.me?.today_points || active.find((b) => b.me.today_points)?.me.today_points || 0;
   res.json({
     public_id: p.public_id, full_name: p.full_name, age: p.age,
-    points: st.points, rank: st.rank, total_participants: st.total, leaderboard: leaderboardInfo(lb),
+    points: st.points, today_points: todayPts, rank: st.rank, total_participants: st.total, leaderboard: leaderboardInfo(lb),
+    leaderboards: { active, archived },
   });
 });
 
@@ -47,12 +54,37 @@ router.get('/me/history', async (req, res) => {
 
 router.get('/me/leaderboard', async (req, res) => {
   const p = req.auth.user;
-  const lb = await LB.currentLeaderboard();
-  if (!lb) return res.json({ leaderboard: null, visible: false, entries: [] });
+  const { raw, active, archived } = await LB.participantLeaderboards(p.id);
+
+  let lb = null;
+  if (req.query.id !== undefined && req.query.id !== '') {
+    const reqId = Number(req.query.id);
+    if (!Number.isInteger(reqId)) throw new HttpError(404, 'not_found', 'لوحة الصدارة غير موجودة.');
+    lb = raw.find((b) => b.id === reqId) || null;
+    if (!lb) {
+      const cur = await LB.currentLeaderboard();
+      if (cur && cur.id === reqId) lb = cur;
+    }
+    if (!lb) throw new HttpError(404, 'not_found', 'لوحة الصدارة غير متاحة.');
+  } else {
+    lb = await LB.currentLeaderboard();
+  }
+
+  if (!lb) {
+    return res.json({ leaderboard: null, visible: false, entries: [], active, archived });
+  }
   const st = await LB.participantStanding(lb, p.id);
+  const curSummary = active.find((b) => b.id === lb.id);
   // إن كانت اللوحة مخفية لا تُرسل قائمة الآخرين إطلاقًا
   const entries = lb.is_visible ? await LB.publicEntries(lb, p.id, 100) : [];
-  res.json({ leaderboard: leaderboardInfo(lb), visible: !!lb.is_visible, me: { points: st.points, rank: st.rank }, entries });
+  res.json({
+    leaderboard: leaderboardInfo(lb),
+    visible: !!lb.is_visible,
+    me: { points: st.points, today_points: curSummary?.me?.today_points || 0, rank: st.rank, total: st.total },
+    entries,
+    active,
+    archived,
+  });
 });
 
 router.get('/me/announcements', async (req, res) => {

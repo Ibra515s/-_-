@@ -124,9 +124,12 @@ function createApp() {
 }
 
 function startBackgroundJobs() {
-  const run = () => LB.finalizeDue().catch((e) => console.error(e));
-  run();
-  setInterval(run, 60 * 1000).unref(); // الجلسات المنتهية تحذفها MongoDB تلقائيًا (TTL)
+  const run = async () => {
+    await LB.finalizeDue();
+    await LB.syncEnabledLeaderboards();
+  };
+  run().catch((e) => console.error(e));
+  setInterval(() => run().catch((e) => console.error(e)), 60 * 1000).unref(); // الجلسات المنتهية تحذفها MongoDB تلقائيًا (TTL)
 }
 
 module.exports = { createApp, seedAdmin, startBackgroundJobs };

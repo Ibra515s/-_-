@@ -404,3 +404,58 @@ body.no-scroll{overflow:hidden}
   .ann-banner-in,.ann-admin-row{flex-direction:column}
   .ann-banner-thumb,.ann-thumb-btn{width:100%;height:180px}
 }
+
+/* =====================================================================
+   لوحات الصدارة المتعددة والأرشيف في واجهة المشترك
+   ===================================================================== */
+.lb-card{display:flex;flex-direction:column;gap:14px}
+.lb-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.lb-title{margin:0!important;display:inline-flex;align-items:center;gap:10px;font-size:1.2rem}
+.lb-title-ic{width:34px;height:34px;border-radius:10px;background:var(--gold-50);color:var(--gold);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.lb-title-ic svg{width:19px;height:19px}
+
+.lb-seg{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:#eaf0ed;border:1px solid var(--line)}
+.lb-seg.lb-seg-static{padding:0;background:transparent;border:0}
+.lb-seg-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;background:transparent;padding:8px 15px;border-radius:9px;font-size:.92rem;font-weight:500;color:var(--muted);cursor:pointer;transition:background .15s,color .15s,box-shadow .15s}
+.lb-seg-btn:hover:not(.is-active){color:var(--ink);background:rgba(255,255,255,.55)}
+.lb-seg-btn svg{width:16px;height:16px}
+.lb-seg-btn.is-active,.lb-seg-btn[aria-selected="true"]{background:var(--brand);color:#fff;font-weight:700;box-shadow:0 2px 8px rgba(15,107,79,.24)}
+.lb-seg-btn.is-archive.is-active,.lb-seg-btn.is-archive[aria-selected="true"]{background:var(--gold);color:#fff;box-shadow:0 2px 8px rgba(168,103,10,.24)}
+.lb-seg-count{font-size:.76rem;font-weight:700;min-width:21px;height:21px;padding:0 6px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;background:rgba(20,34,29,.08);color:inherit}
+.lb-seg-btn.is-active .lb-seg-count,.lb-seg-btn[aria-selected="true"] .lb-seg-count{background:rgba(255,255,255,.24);color:#fff}
+
+.lb-select-wrap{display:flex;align-items:center;gap:10px}
+.lb-select-label{font-size:.9rem;font-weight:600;color:var(--muted);white-space:nowrap;flex:none}
+.lb-select{flex:1;min-height:44px;font-weight:600;border-color:var(--brand-100);background-color:#fff;cursor:pointer}
+.lb-select-wrap.is-archive .lb-select{border-color:#efd9a4}
+.lb-select-wrap.is-archive .lb-select:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(168,103,10,.15)}
+
+.lb-body{display:flex;flex-direction:column;gap:12px}
+.lb-hero{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:16px 18px;border-radius:14px;border:1px solid var(--brand-100);background:linear-gradient(135deg,#ecf7f1 0%,#f9fcfb 100%)}
+.lb-hero.is-ended{border-color:#efd9a4;background:linear-gradient(135deg,#fdf5e2 0%,#fffdf7 100%)}
+.lb-hero-main{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1 1 220px}
+.lb-hero-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lb-hero-name{margin:0;font-size:1.08rem;font-weight:700;color:var(--ink)}
+.lb-hero-dates{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.85rem;color:var(--muted)}
+.lb-hero-dates svg{width:15px;height:15px;flex:none}
+.lb-sep{opacity:.5}
+.lb-hero-stats{display:flex;gap:8px;flex:none}
+.lb-hero-stat{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:84px;padding:8px 14px;border-radius:12px;background:rgba(255,255,255,.88);border:1px solid rgba(15,107,79,.12)}
+.lb-hero.is-ended .lb-hero-stat{border-color:rgba(168,103,10,.18)}
+.lb-hero-stat b{font-size:1.3rem;line-height:1.15;color:var(--brand-700)}
+.lb-hero-stat.is-pts b{color:var(--gold)}
+.lb-hero-stat span{font-size:.76rem;color:var(--muted);margin-top:2px;white-space:nowrap}
+
+.lb-hidden-note{padding:18px 14px;border-radius:12px;border:1px dashed var(--line-2);background:#f9fbfa;color:var(--muted);text-align:center;font-size:.93rem}
+.lb-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lb-me-tag{margin-inline-start:8px;vertical-align:middle}
+.lb-row.me{box-shadow:inset 3px 0 0 var(--brand)}
+[dir=rtl] .lb-row.me{box-shadow:inset -3px 0 0 var(--brand)}
+.lb-more-btn{margin-top:2px}
+
+@media (max-width:560px){
+  .lb-head{flex-direction:column;align-items:stretch}
+  .lb-seg:not(.lb-seg-static){display:grid;grid-template-columns:1fr 1fr;width:100%}
+  .lb-hero{padding:14px}
+  .lb-hero-stats{width:100%;display:grid;grid-template-columns:1fr 1fr}
+}
