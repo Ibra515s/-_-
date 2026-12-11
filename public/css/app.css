@@ -459,3 +459,23 @@ body.no-scroll{overflow:hidden}
   .lb-hero{padding:14px}
   .lb-hero-stats{width:100%;display:grid;grid-template-columns:1fr 1fr}
 }
+
+/* =====================================================================
+   شريط تفعيل إشعارات الجوال وإعداداتها
+   ===================================================================== */
+.push-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:var(--radius);border:1px solid var(--brand-100);background:linear-gradient(135deg,var(--brand-50) 0%,#fff 100%);box-shadow:var(--shadow)}
+.push-bar.is-ios{border-color:#efd9a4;background:linear-gradient(135deg,var(--gold-50) 0%,#fff 100%)}
+.push-bar-main{display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 220px}
+.push-bar-ic{width:38px;height:38px;border-radius:12px;background:var(--brand);color:#fff;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.push-bar.is-ios .push-bar-ic{background:var(--gold)}
+.push-bar-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.push-bar-text strong{font-size:.95rem;color:var(--ink)}
+.push-bar-text span{font-size:.84rem;color:var(--muted);line-height:1.4}
+.push-bar-actions{display:flex;align-items:center;gap:6px;flex:none}
+.push-bar-close{padding:0 8px;min-height:36px;color:var(--muted)}
+.push-account-box{padding:12px 14px;border-radius:12px;background:#f7faf9;border:1px solid var(--line)}
+.sep-line{border:0;border-top:1px solid var(--line);margin:2px 0}
+@media (max-width:520px){
+  .push-bar-actions{width:100%;justify-content:space-between}
+  .push-bar-actions .btn-primary{flex:1}
+}

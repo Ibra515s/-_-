@@ -1,6 +1,7 @@
-import { h, icon, spinner, empty, errorBox, MONTHS_AR, fmtDate } from '../dom.js';
+import { h, icon, spinner, empty, errorBox, toast, MONTHS_AR, fmtDate } from '../dom.js';
 import * as api from '../api.js';
 import { openAnnouncementModal, announcementImageUrl } from './announcementModal.js';
+import { getPushState, subscribePush, isPromptDismissed, dismissPrompt } from '../push.js';
 
 function qrOverlay(src, pid) {
   const el = h('div', { class: 'qr-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'رمز QR' },
@@ -271,6 +272,62 @@ function announcementBanner(a) {
           h('button', { class: 'btn btn-sm', onclick: () => openAnnouncementModal(a) }, icon('eye'), 'عرض الإعلان')))));
 }
 
+function pushPromptSlot() {
+  const slot = h('div', { class: 'hidden' });
+  if (isPromptDismissed()) return slot;
+
+  getPushState().then((st) => {
+    if (st.status === 'prompt') {
+      const btn = h('button', { type: 'button', class: 'btn btn-primary btn-sm' }, icon('bell'), 'تفعيل الإشعارات');
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await subscribePush();
+          toast('تم تفعيل إشعارات الجوال بنجاح! ستصلك إعلانات الحملة فورًا.', 'ok');
+          slot.remove();
+        } catch (ex) {
+          toast(ex.message, 'err');
+          btn.disabled = false;
+        }
+      });
+      const closeBtn = h('button', {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm push-bar-close',
+        'aria-label': 'إخفاء لاحقًا',
+        onclick: () => { dismissPrompt(7); slot.remove(); },
+      }, icon('x'));
+
+      slot.replaceChildren(
+        h('div', { class: 'push-bar' },
+          h('div', { class: 'push-bar-main' },
+            h('span', { class: 'push-bar-ic', 'aria-hidden': 'true' }, icon('bell')),
+            h('div', { class: 'push-bar-text' },
+              h('strong', null, 'فعّل إشعارات الجوال'),
+              h('span', null, 'لتصلك إعلانات وأحداث الحملة فور نشرها مع نغمة التنبيه.'))),
+          h('div', { class: 'push-bar-actions' }, btn, closeBtn)));
+      slot.classList.remove('hidden');
+    } else if (st.status === 'ios_install_needed') {
+      const closeBtn = h('button', {
+        type: 'button',
+        class: 'btn btn-ghost btn-sm push-bar-close',
+        'aria-label': 'إخفاء',
+        onclick: () => { dismissPrompt(7); slot.remove(); },
+      }, icon('x'));
+      slot.replaceChildren(
+        h('div', { class: 'push-bar is-ios' },
+          h('div', { class: 'push-bar-main' },
+            h('span', { class: 'push-bar-ic', 'aria-hidden': 'true' }, icon('bell')),
+            h('div', { class: 'push-bar-text' },
+              h('strong', null, 'تفعيل الإشعارات على الآيفون'),
+              h('span', null, 'اضغط زر المشاركة في Safari ثم «إضافة إلى الشاشة الرئيسية»، وافتح التطبيق من أيقونته لتفعيل الإشعارات.'))),
+          closeBtn));
+      slot.classList.remove('hidden');
+    }
+  }).catch(() => {});
+
+  return slot;
+}
+
 export default async function view() {
   const el = h('div', { class: 'stack' }, spinner());
   const [profile, lb, hist, anns] = await Promise.all([
@@ -281,6 +338,7 @@ export default async function view() {
   ]);
   const list = anns?.rows || [];
   el.replaceChildren(...[
+    pushPromptSlot(),
     ...list.map(announcementBanner),
     profileCard(profile),
     leaderboardCard(lb),

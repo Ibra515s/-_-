@@ -4,6 +4,7 @@ const U = require('../util');
 const { HttpError } = U;
 const A = require('../auth');
 const LB = require('../services/leaderboard');
+const Push = require('../services/push');
 const { adminSetAttendance } = require('../services/attendance');
 const { renderCardsPdf } = require('../services/cards');
 const { qrSvg } = require('./me');
@@ -626,6 +627,9 @@ function announcementRow(a, day, viewsCount = 0) {
     status: announcementStatus(a, day),
     popup_version: a.popup_version || 1,
     views_count: viewsCount,
+    last_pushed_at: a.last_pushed_at || null,
+    last_push_sent: a.last_push_sent || 0,
+    push_count: a.push_count || 0,
     created_at: a.created_at,
     updated_at: a.updated_at,
   };
@@ -640,7 +644,10 @@ async function announcementOr404(id) {
 
 router.get('/admin/announcements', async (req, res) => {
   const day = today();
-  const rows = await C.announcements.find({}, { projection: { image_b64: 0 } }).sort({ _id: -1 }).toArray();
+  const [rows, pushStats] = await Promise.all([
+    C.announcements.find({}, { projection: { image_b64: 0 } }).sort({ _id: -1 }).toArray(),
+    Push.countSubscribers(),
+  ]);
   const ids = rows.map((r) => r._id);
   const views = ids.length
     ? await C.announcement_views.aggregate([
@@ -650,7 +657,7 @@ router.get('/admin/announcements', async (req, res) => {
     ]).toArray()
     : [];
   const vm = new Map(views.map((v) => [v._id, v.c]));
-  res.json({ today: day, rows: rows.map((a) => announcementRow(a, day, vm.get(a._id) || 0)) });
+  res.json({ today: day, push_stats: pushStats, rows: rows.map((a) => announcementRow(a, day, vm.get(a._id) || 0)) });
 });
 
 router.post('/admin/announcements', async (req, res) => {
@@ -687,7 +694,20 @@ router.post('/admin/announcements', async (req, res) => {
   };
   await C.announcements.insertOne(doc);
   await logAction(A.actorOf(req), 'announcement_created', `announcement:${id}`, { title });
-  res.status(201).json(announcementRow(doc, today(), 0));
+  let push_result = null;
+  if (b.send_push && doc.is_active) {
+    push_result = await Push.sendAnnouncementPush(doc);
+    await logAction(A.actorOf(req), 'announcement_pushed', `announcement:${id}`, { title, ...push_result });
+  }
+  const fresh = push_result ? (await C.announcements.findOne({ _id: id }, { projection: { image_b64: 0 } })) : doc;
+  res.status(201).json({ ...announcementRow(fresh, today(), 0), ...(push_result ? { push_result } : {}) });
+});
+
+router.post('/admin/announcements/:id/push', async (req, res) => {
+  const a = await announcementOr404(req.params.id);
+  const result = await Push.sendAnnouncementPush(a);
+  await logAction(A.actorOf(req), 'announcement_pushed', `announcement:${a._id}`, { title: a.title, ...result });
+  res.json({ ok: true, ...result });
 });
 
 router.patch('/admin/announcements/:id', async (req, res) => {

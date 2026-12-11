@@ -27,6 +27,9 @@ export function logoMark(cls = 'logo') {
 }
 
 export async function logout() {
+  if (state.me?.type === 'participant') {
+    try { await (await import('./push.js')).detachPushOnLogout(); } catch { /* */ }
+  }
   try { await api.post('/auth/logout'); } catch { /* حتى لو فشل الطلب نخرج محليًا */ }
   state.me = { type: null };
   navigate('#/login');

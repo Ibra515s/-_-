@@ -10,7 +10,7 @@ const ACTIONS = {
   leaderboard_updated: 'تعديل لوحة صدارة', leaderboard_finalized: 'تثبيت نتائج لوحة', leaderboard_synced: 'مزامنة نقاط لوحة', assistant_created: 'إنشاء مساعد',
   assistant_updated: 'تعديل مساعد', assistant_password_reset: 'كلمة مرور مساعد', settings_changed: 'تغيير الإعدادات',
   logo_changed: 'تغيير الشعار', logo_removed: 'حذف الشعار', staff_login: 'دخول موظف', admin_seeded: 'إنشاء المشرف الرئيسي',
-  announcement_created: 'إنشاء إعلان', announcement_updated: 'تعديل إعلان', announcement_deleted: 'حذف إعلان', announcement_image_changed: 'تغيير صورة إعلان',
+  announcement_created: 'إنشاء إعلان', announcement_updated: 'تعديل إعلان', announcement_deleted: 'حذف إعلان', announcement_image_changed: 'تغيير صورة إعلان', announcement_pushed: 'إرسال إشعار إعلان',
 };
 
 function describe(r) {

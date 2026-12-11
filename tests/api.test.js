@@ -520,3 +520,87 @@ test('18) مزامنة نقاط اللوحات بأثر رجعي، تعدد ال
   const afterReEnable = await p0.get('/api/me/leaderboard');
   assert.ok(afterReEnable.data.archived.some((b) => b.id === lbWeek1.data.id));
 });
+
+test('19) إشعارات الجوال الفورية (Web Push) المرتبطة بالإعلانات وتنظيف الاشتراكات المنتهية', async () => {
+  const Push = require('../server/services/push');
+  const p0 = new Client();
+  assert.equal((await p0.post('/api/auth/login', { account_id: ids[0], password: 'secret123' })).status, 200);
+
+  // جلب المفتاح العام (يُولَّد تلقائيًا ويثبت في القاعدة)
+  const cfg1 = await p0.get('/api/me/push/config');
+  const cfg2 = await p0.get('/api/me/push/config');
+  assert.equal(cfg1.status, 200);
+  assert.ok(cfg1.data.publicKey && cfg1.data.publicKey.length > 30);
+  assert.equal(cfg1.data.publicKey, cfg2.data.publicKey);
+
+  // رفض اشتراك غير صالح (HTTP بدل HTTPS)
+  const badSub = await p0.post('/api/me/push/subscribe', {
+    subscription: { endpoint: 'http://insecure.example/sub', keys: { p256dh: 'A'.repeat(40), auth: 'B'.repeat(20) } },
+  });
+  assert.equal(badSub.status, 400);
+
+  // اشتراك جهازين للمشترك الأول + جهاز منتهٍ (سيُرجع 410)
+  const mkSub = (n) => ({
+    endpoint: `https://push.example.test/device-${n}`,
+    keys: { p256dh: 'A'.repeat(65), auth: 'B'.repeat(22) },
+  });
+  assert.equal((await p0.post('/api/me/push/subscribe', { subscription: mkSub(1) })).status, 200);
+  assert.equal((await p0.post('/api/me/push/subscribe', { subscription: mkSub(2) })).status, 200);
+
+  // اشتراك مشترك ثانٍ نشط
+  const p2 = new Client();
+  assert.equal((await p2.post('/api/auth/login', { account_id: ids[2], password: 'secret123' })).status, 200);
+  assert.equal((await p2.post('/api/me/push/subscribe', { subscription: mkSub(3) })).status, 200);
+
+  // فحص إحصائيات المشتركين في لوحة الإعلانات
+  const beforeList = await admin.get('/api/admin/announcements');
+  assert.equal(beforeList.data.push_stats.devices, 3);
+  assert.equal(beforeList.data.push_stats.participants, 2);
+
+  // إنشاء إعلان وإرسال إشعار له مع دالة إرسال اختبارية
+  const ann = await admin.post('/api/admin/announcements', {
+    title: 'مسابقة الفجر الكبرى',
+    body: 'الحضور غدًا مع جوائز فورية للجميع.',
+    is_active: true,
+  });
+  assert.equal(ann.status, 201);
+
+  const delivered = [];
+  Push.setSenderForTests(async (sub, payload, opts) => {
+    if (sub.endpoint.endsWith('device-2')) {
+      const err = new Error('Gone');
+      err.statusCode = 410;
+      throw err;
+    }
+    delivered.push({ endpoint: sub.endpoint, data: JSON.parse(payload), opts });
+  });
+
+  try {
+    const pushRes = await admin.post(`/api/admin/announcements/${ann.data.id}/push`);
+    assert.equal(pushRes.status, 200);
+    assert.equal(pushRes.data.total, 3);
+    assert.equal(pushRes.data.sent, 2);
+    assert.equal(pushRes.data.failed, 1);
+    assert.equal(pushRes.data.removed, 1, 'الاشتراك المنتهي 410 يُحذف تلقائيًا');
+    assert.equal(delivered.length, 2);
+    assert.equal(delivered[0].data.title, 'مسابقة الفجر الكبرى');
+    assert.equal(delivered[0].data.url, '/#/me');
+    assert.equal(delivered[0].opts.urgency, 'high');
+    assert.equal(delivered[0].opts.vapidDetails.publicKey, cfg1.data.publicKey);
+  } finally {
+    Push.setSenderForTests(null);
+  }
+
+  // بعد حذف الجهاز المنتهي 410 يتبقى جهازان فقط ويُحدّث عداد الإرسال على الإعلان
+  const afterList = await admin.get('/api/admin/announcements');
+  assert.equal(afterList.data.push_stats.devices, 2);
+  const annRow = afterList.data.rows.find((r) => r.id === ann.data.id);
+  assert.equal(annRow.push_count, 1);
+  assert.equal(annRow.last_push_sent, 2);
+  assert.ok(annRow.last_pushed_at);
+
+  // إلغاء اشتراك جهاز من جهة المشترك
+  assert.equal((await p0.post('/api/me/push/unsubscribe', { endpoint: mkSub(1).endpoint })).status, 200);
+  const afterUnsub = await admin.get('/api/admin/announcements');
+  assert.equal(afterUnsub.data.push_stats.devices, 1);
+});

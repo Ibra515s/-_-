@@ -4,6 +4,7 @@ const { C, getSetting, today, isDup } = require('../db');
 const { addDays, weekdayAr, fmtDMY, publicBase, cardUrl, nowIso, HttpError } = require('../util');
 const A = require('../auth');
 const LB = require('../services/leaderboard');
+const Push = require('../services/push');
 
 const router = express.Router();
 router.use('/me', A.requireParticipant);
@@ -143,6 +144,24 @@ router.post('/me/announcements/:id/seen', async (req, res) => {
     if (!isDup(e)) throw e;
   }
   res.json({ ok: true });
+});
+
+router.get('/me/push/config', async (req, res) => {
+  const [publicKey, count] = await Promise.all([
+    Push.getPublicKey(),
+    C.push_subscriptions.countDocuments({ participant_id: req.auth.user.id }),
+  ]);
+  res.json({ enabled: true, publicKey, subscribed_count: count });
+});
+
+router.post('/me/push/subscribe', async (req, res) => {
+  const r = await Push.saveSubscription(req.auth.user.id, req.body?.subscription, req.get('user-agent') || '');
+  res.json(r);
+});
+
+router.post('/me/push/unsubscribe', async (req, res) => {
+  const r = await Push.removeSubscription(req.auth.user.id, req.body?.endpoint);
+  res.json(r);
 });
 
 module.exports = { router, qrSvg };

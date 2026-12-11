@@ -21,4 +21,7 @@ module.exports = {
   DEFAULT_TZ: process.env.APP_TIMEZONE || 'Asia/Amman',
   PARTICIPANT_SESSION_DAYS: 120,
   STAFF_SESSION_DAYS: 14,
+  VAPID_PUBLIC_KEY: (process.env.VAPID_PUBLIC_KEY || '').trim(),
+  VAPID_PRIVATE_KEY: (process.env.VAPID_PRIVATE_KEY || '').trim(),
+  VAPID_SUBJECT: (process.env.VAPID_SUBJECT || 'mailto:notifications@fajr-campaign.app').trim(),
 };

@@ -1,4 +1,4 @@
-import { h, icon, field, openModal, confirmDialog, toast, errorBox, spinner, empty, switchEl, fmtDate } from '../../dom.js';
+import { h, icon, field, openModal, confirmDialog, toast, errorBox, spinner, empty, switchEl, fmtDate, fmtDateTime } from '../../dom.js';
 import * as api from '../../api.js';
 import { pageHead } from './shared.js';
 import { openAnnouncementModal, announcementImageUrl } from '../announcementModal.js';
@@ -22,16 +22,49 @@ function dateRangeLabel(a) {
 
 export default async function view() {
   const box = h('div', { class: 'stack' });
+  const pushBadge = h('span', { class: 'badge badge-ok num hidden' });
+  let pushStats = { devices: 0, participants: 0 };
+
+  function updatePushBadge() {
+    pushBadge.replaceChildren(icon('bell'), ` مفعّلو الإشعارات: ${pushStats.participants} مشترك (${pushStats.devices} جهاز)`);
+    pushBadge.classList.remove('hidden');
+  }
 
   async function load() {
     box.replaceChildren(spinner());
     try {
       const d = await api.get('/admin/announcements');
+      pushStats = d.push_stats || { devices: 0, participants: 0 };
+      updatePushBadge();
       box.replaceChildren(...(d.rows.length
         ? d.rows.map(card)
         : [empty('لا توجد إعلانات بعد. اضغط «إنشاء إعلان جديد» لنشر أول إعلان للمشتركين.')]));
     } catch (e) {
       box.replaceChildren(errorBox(e.message));
+    }
+  }
+
+  async function sendPushNow(a) {
+    if (!pushStats.devices) {
+      toast('لا يوجد مشتركون مفعّلون لإشعارات الجوال حاليًا.', 'err');
+      return;
+    }
+    const ok = await confirmDialog({
+      title: 'إرسال إشعار فوري للجوال',
+      message: `سيصل إشعار فوري بعنوان «${a.title}» مع نغمة التنبيه إلى ${pushStats.devices} جهاز (${pushStats.participants} مشترك).`,
+      confirmText: 'إرسال الإشعار الآن',
+    });
+    if (!ok) return;
+    try {
+      const r = await api.post(`/admin/announcements/${a.id}/push`);
+      if (r.sent > 0) {
+        toast(`تم إرسال الإشعار بنجاح إلى ${r.sent} جهاز.${r.failed ? ` (تعذّر ${r.failed})` : ''}`, 'ok');
+      } else {
+        toast('لم يصل الإشعار لأي جهاز. قد تكون الاشتراكات منتهية.', 'err');
+      }
+      load();
+    } catch (e) {
+      toast(e.message, 'err');
     }
   }
 
@@ -96,7 +129,9 @@ export default async function view() {
               h('div', { class: 'muted small num' }, dateRangeLabel(a))),
             h('div', { class: 'row' },
               h('span', { class: `badge ${stCls}` }, stLabel),
-              h('span', { class: 'badge num' }, `شاهده ${a.views_count || 0}`))),
+              h('span', { class: 'badge num' }, `شاهده ${a.views_count || 0}`),
+              a.push_count ? h('span', { class: 'badge badge-gold num', title: a.last_pushed_at ? `آخر إرسال: ${fmtDateTime(a.last_pushed_at)}` : '' },
+                icon('bell'), ` أُرسل (${a.last_push_sent})`) : null)),
           a.body ? h('p', { class: 'ann-excerpt' }, a.body) : null,
           a.link_url ? h('div', { class: 'small' },
             h('a', { href: a.link_url, target: '_blank', rel: 'noopener noreferrer', class: 'row', style: { gap: '6px', display: 'inline-flex' } },
@@ -105,6 +140,7 @@ export default async function view() {
       h('div', { class: 'row', style: { justifyContent: 'space-between' } },
         switchEl('مفعّل', a.is_active, (v, i) => toggleActive(a, v, i)),
         h('div', { class: 'row' },
+          h('button', { class: 'btn btn-sm', title: 'إرسال إشعار جوال فوري للمشتركين', onclick: () => sendPushNow(a) }, icon('bell'), 'إرسال إشعار'),
           h('button', { class: 'btn btn-sm', onclick: () => openAnnouncementModal(a, { preview: true }) }, icon('eye'), 'معاينة'),
           h('button', { class: 'btn btn-sm', onclick: () => formModal(a) }, icon('edit'), 'تعديل'),
           h('button', { class: 'btn btn-sm', title: 'إعادة إظهار النافذة المنبثقة للجميع مرة أخرى', onclick: () => republish(a) }, icon('refresh'), 'إعادة إظهار'),
@@ -119,6 +155,20 @@ export default async function view() {
     const startDate = h('input', { class: 'input', type: 'date', value: a?.start_date || '' });
     const endDate = h('input', { class: 'input', type: 'date', value: a?.end_date || '' });
     const activeChk = h('input', { type: 'checkbox', checked: a ? !!a.is_active : true });
+    const sendPushChk = !a ? h('input', { type: 'checkbox', checked: pushStats.devices > 0 }) : null;
+    const sendPushWrap = !a
+      ? h('div', { class: 'stack-sm', style: { gap: '4px' } },
+        h('label', { class: 'switch' }, sendPushChk, h('span', null, 'إرسال إشعار فوري لجوالات المشتركين عند النشر')),
+        h('span', { class: 'hint' }, pushStats.devices > 0
+          ? `سيصل الإشعار فورًا مع نغمة التنبيه إلى ${pushStats.devices} جهاز (${pushStats.participants} مشترك).`
+          : 'لا توجد أجهزة مفعّلة للإشعارات حاليًا؛ يمكنك إرساله لاحقًا من زر «إرسال إشعار».'))
+      : null;
+    if (sendPushChk) {
+      activeChk.addEventListener('change', () => {
+        if (!activeChk.checked) sendPushChk.checked = false;
+        sendPushChk.disabled = !activeChk.checked;
+      });
+    }
     const err = h('div');
 
     // إدارة الصورة داخل النموذج
@@ -207,6 +257,7 @@ export default async function view() {
           field('تاريخ بداية العرض (اختياري)', startDate, 'اتركه فارغًا للبدء فورًا.'),
           field('تاريخ نهاية العرض (اختياري)', endDate, 'اتركه فارغًا للاستمرار حتى إيقافه.')),
         h('label', { class: 'switch' }, activeChk, h('span', null, 'تفعيل الإعلان وظهوره للمشتركين')),
+        sendPushWrap,
         err),
       actions: [
         saveBtn,
@@ -243,8 +294,16 @@ export default async function view() {
           await api.del(`/admin/announcements/${saved.id}/image`);
         }
 
+        let pushMsg = '';
+        if (!a && sendPushChk?.checked && activeChk.checked && pushStats.devices > 0) {
+          try {
+            const pr = await api.post(`/admin/announcements/${saved.id}/push`);
+            pushMsg = pr.sent > 0 ? ` وأُرسل الإشعار إلى ${pr.sent} جهاز.` : '';
+          } catch { /* الإعلان حُفظ بالفعل */ }
+        }
+
         m.close();
-        toast(a ? 'تم تحديث الإعلان.' : 'تم إنشاء الإعلان بنجاح.', 'ok');
+        toast((a ? 'تم تحديث الإعلان.' : 'تم إنشاء الإعلان بنجاح.') + pushMsg, 'ok');
         load();
       } catch (ex) {
         err.append(errorBox(ex.message));
@@ -255,8 +314,8 @@ export default async function view() {
   }
 
   const el = h('div', null,
-    pageHead('الإعلانات', h('button', { class: 'btn btn-primary', onclick: () => formModal(null) }, icon('plus'), 'إنشاء إعلان جديد')),
-    h('p', { class: 'hint', style: { margin: '0 0 14px' } }, 'تظهر الإعلانات النشطة للمشتركين في بطاقة أعلى صفحتهم، وتُعرض النافذة المنبثقة مرة واحدة فقط لكل إعلان حتى لا تكون مزعجة.'),
+    pageHead('الإعلانات', pushBadge, h('button', { class: 'btn btn-primary', onclick: () => formModal(null) }, icon('plus'), 'إنشاء إعلان جديد')),
+    h('p', { class: 'hint', style: { margin: '0 0 14px' } }, 'تظهر الإعلانات النشطة للمشتركين في بطاقة أعلى صفحتهم وتُعرض النافذة المنبثقة مرة واحدة، كما يمكنك إرسال إشعار فوري لجوالات المشتركين المفعّلين للإشعارات.'),
     box);
   await load();
   return { el };
